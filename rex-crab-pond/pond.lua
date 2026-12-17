@@ -10,6 +10,7 @@ local dir = debug.getinfo(1, "S").source:match("^@?(.*/)")
 local sprites = dofile(dir .. "sprites.lua")
 local glyphs = dofile(dir .. "glyphs.lua")
 local agents = dofile(dir .. "../agents/init.lua")
+local textwidth = dofile(dir .. "../agents/textwidth.lua")
 
 local M = {}
 
@@ -109,12 +110,10 @@ local function basename(path)
 	return ((path or ""):match("([^/]*)/*$"):gsub("^%((.*)%)$", "%1"))
 end
 
---- The number of characters in a UTF-8 string.
-function M.width(s)
-	return select(2, s:gsub("[^\128-\191]", ""))
-end
+--- The columns a UTF-8 string takes: Hangul, CJK and emoji take two.
+M.width = textwidth.width
 
---- s cut to n characters, ending in … when cut.
+--- s cut to n columns, ending in … when cut.
 function M.clip(s, n)
 	if n <= 0 then
 		return ""
@@ -122,13 +121,14 @@ function M.clip(s, n)
 	if M.width(s) <= n then
 		return s
 	end
-	local out, count = {}, 0
+	local out, used = {}, 0
 	for ch in s:gmatch("[%z\1-\127\194-\244][\128-\191]*") do
-		if count == n - 1 then
+		local cw = textwidth.char_width(ch)
+		if used + cw > n - 1 then
 			break
 		end
 		out[#out + 1] = ch
-		count = count + 1
+		used = used + cw
 	end
 	return table.concat(out) .. "…"
 end
@@ -605,18 +605,32 @@ function M.write(c, col, row, segments, width)
 		local grad = seg[4]
 		local span = grad and math.max(1, M.width(s) - 1) or 1
 		local solid = not grad and shade(seg[2] or M.colors.text, 1) or nil
-		local idx = 0
+		local idx, last = 0, nil
 		for ch in s:gmatch("[%z\1-\127\194-\244][\128-\191]*") do
-			local color = solid or gradient_shade(grad, idx / span, 1)
-			c.text[row * c.cols + col + 1] = { ch, color, seg[3] }
-			if rm then
-				local prev = rm[row]
-				if not prev or col > prev then
-					rm[row] = col
+			local cw = textwidth.char_width(ch)
+			if cw == 0 then
+				-- A combining mark joins the character before it.
+				if last then
+					last[1] = last[1] .. ch
+				end
+			else
+				local color = solid or gradient_shade(grad, idx / span, 1)
+				last = { ch, color, seg[3] }
+				c.text[row * c.cols + col + 1] = last
+				-- A wide character's second column holds nothing, so the
+				-- crab's pixels don't show through it.
+				if cw == 2 then
+					c.text[row * c.cols + col + 2] = { "", color, seg[3] }
+				end
+				col = col + cw
+				idx = idx + cw
+				if rm then
+					local prev = rm[row]
+					if not prev or col - 1 > prev then
+						rm[row] = col - 1
+					end
 				end
 			end
-			col = col + 1
-			idx = idx + 1
 		end
 		if col >= limit then
 			return

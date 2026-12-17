@@ -16,6 +16,7 @@ local agents = dofile(dir .. "../agents/init.lua")
 local plans = dofile(dir .. "plan.lua")
 local mentions = dofile(dir .. "mentions.lua")
 local leaf = dofile(dir .. "leaf.lua")
+local textwidth = dofile(dir .. "../agents/textwidth.lua")
 local hub_ok, hub_core = pcall(dofile, dir .. "../rex-hub/core.lua")
 if not hub_ok then
 	hub_core = nil
@@ -33,10 +34,12 @@ local red, green, yellow, cyan = "\27[31m", "\27[32m", "\27[33m", "\27[36m"
 
 -- Text ----------------------------------------------------------------------
 
---- Display width, counting each UTF-8 character as one column.
+M.char_width = textwidth.char_width
+
+--- Display width: Hangul, CJK and emoji take two columns, combining marks
+--- none, the rest one.
 function M.width(s)
-	local _, n = s:gsub("\27%[[%d;?]*%a", ""):gsub("[^\128-\191]", "")
-	return n
+	return textwidth.width((s:gsub("\27%[[%d;?]*%a", "")))
 end
 
 --- Cuts a line, which may hold colour codes, to n columns. Lines can quote
@@ -54,13 +57,15 @@ function M.clip(s, n)
 		elseif s:find("^[%z\1-\31\127]", i) then
 			i = i + 1
 		else
-			if w >= n then
+			local c = s:match("^[\192-\255][\128-\191]*", i) or s:sub(i, i)
+			local cw = M.char_width(c)
+			-- A wide character that would straddle the edge is left out.
+			if w >= n or w + cw > n then
 				out[#out + 1] = reset
 				break
 			end
-			local c = s:match("^[\192-\255][\128-\191]*", i) or s:sub(i, i)
 			out[#out + 1] = c
-			w = w + 1
+			w = w + cw
 			i = i + #c
 		end
 	end
@@ -81,12 +86,18 @@ local function each_line(text)
 	end
 end
 
---- Splits plain text after its first n characters.
+--- Splits plain text after its first n columns. The head always holds at
+--- least one character, so a wide one in a single column still moves on.
 local function cut(s, n)
-	local i, count = 1, 0
-	while i <= #s and count < n do
-		i = i + #(s:match("^[\192-\255][\128-\191]*", i) or "x")
-		count = count + 1
+	local i, used = 1, 0
+	while i <= #s do
+		local c = s:match("^[\192-\255][\128-\191]*", i) or s:sub(i, i)
+		local cw = M.char_width(c)
+		if used + cw > n and i > 1 then
+			break
+		end
+		used = used + cw
+		i = i + #c
 	end
 	return s:sub(1, i - 1), s:sub(i)
 end

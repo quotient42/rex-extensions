@@ -493,8 +493,26 @@ ok, err = pcall(function()
 	equal(P.iso_time("1970-01-01T00:01:00.000Z"), 60, "ISO time")
 
 	-- Text helpers.
-	equal(P.width("crab🦀é"), 6, "width")
+	equal(P.width("crab🦀é"), 7, "width: the emoji takes two columns")
 	equal(P.clip("crab-pond", 5), "crab…", "clip")
+	equal(P.clip("한국어 제목", 6), "한국…", "clip counts Hangul as two columns")
+	equal(P.clip("가나다", 4), "가…", "clip leaves out a wide character that would run past n")
+
+	-- A long Hangul label stops short of the next crab.
+	local hangul = { crabs = {
+		{ outfit = "plain", state = "idle", name = "한국어로 된 아주 긴 작업 제목입니다", detail = "세부 설명도 꽤 깁니다" },
+		{ outfit = "plain", state = "idle", name = "second", detail = "next" },
+	} }
+	local next_x = (P.crab_cols + 1 + 16 + 2) + P.crab_cols + 1
+	for row in P.render(P.scene(80, 4, hangul, 0, 0)):gsub("\27%[[%d;]*[mHK]", ""):gmatch("[^\r\n]+") do
+		for _, word in ipairs({ "second", "next" }) do
+			local at = row:find(word, 1, true)
+			if at then
+				equal(P.width(row:sub(1, at - 1)), next_x, word .. " sits where its crab's label starts")
+			end
+		end
+		equal(P.width(row) <= 80, true, "the row fits the pane")
+	end
 	equal(P.duration(8040), "2h14m", "duration")
 
 	-- The scene: the big crab with its name, model and

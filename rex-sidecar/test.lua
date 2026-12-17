@@ -443,6 +443,19 @@ local ok2, err2 = pcall(function()
 
 	-- Text helpers.
 	equal(P.width("\27[1mé ✓\27[0m"), 3, "width")
+	equal(P.width("한글 ok"), 7, "Hangul takes two columns")
+	equal(P.width("漢字かな🚀"), 10, "CJK, kana and emoji take two columns")
+	equal(P.width("\225\132\146\225\133\161"), 2, "decomposed Hangul (a macOS file name) takes two columns")
+	equal(P.width("e\204\129 ✔\239\184\143"), 3, "combining marks and variation selectors take none")
+	equal(P.width("│ ─ … ⟲ ⚙ ★"), 11, "box and status glyphs stay one column")
+	equal(P.clip("가나다", 5), "가나\27[0m", "clip leaves out a wide character that would straddle the edge")
+	equal(P.width(P.clip("a가나다", 4)), 3, "clip never runs past n")
+	for _, cols in ipairs({ 5, 6, 9 }) do
+		for _, l in ipairs(P.wrap("가나다라마바사아자차카타파하 한국어 문장", cols, "", "")) do
+			equal(P.width(l) <= cols, true, "wrapped Hangul fits " .. cols .. " columns: " .. l)
+		end
+	end
+	equal(#P.wrap("가나", 1, "", ""), 2, "a wide character in one column still wraps")
 	equal(P.clip("\27[31mabcdef", 3), "\27[31mabc\27[0m", "clip")
 	equal(P.clip("a\27[H\27[2Jb\27c\7d", 9), "abcd", "clip drops cursor moves and control characters")
 	local quoted = P.new_state()
