@@ -1,0 +1,318 @@
+diff --git a/agents/textwidth.lua b/agents/textwidth.lua
+new file mode 100644
+index 0000000..4f69cfc
+--- /dev/null
++++ b/agents/textwidth.lua
+@@ -0,0 +1,97 @@
++-- How many terminal columns text takes: Hangul, CJK, kana and emoji take
++-- two, combining marks none, the rest one. Shared by rex-sidecar and
++-- rex-crab-pond.
++
++local M = {}
++
++--- Code points that take two columns: East Asian wide and fullwidth
++--- characters (Hangul, CJK, kana, fullwidth forms) and emoji.
++local wide = {
++	{ 0x1100, 0x115F }, { 0x231A, 0x231B }, { 0x2329, 0x232A }, { 0x23E9, 0x23EC },
++	{ 0x23F0, 0x23F0 }, { 0x23F3, 0x23F3 }, { 0x25FD, 0x25FE }, { 0x2614, 0x2615 },
++	{ 0x2648, 0x2653 }, { 0x267F, 0x267F }, { 0x2693, 0x2693 }, { 0x26A1, 0x26A1 },
++	{ 0x26AA, 0x26AB }, { 0x26BD, 0x26BE }, { 0x26C4, 0x26C5 }, { 0x26CE, 0x26CE },
++	{ 0x26D4, 0x26D4 }, { 0x26EA, 0x26EA }, { 0x26F2, 0x26F3 }, { 0x26F5, 0x26F5 },
++	{ 0x26FA, 0x26FA }, { 0x26FD, 0x26FD }, { 0x2705, 0x2705 }, { 0x270A, 0x270B },
++	{ 0x2728, 0x2728 }, { 0x274C, 0x274C }, { 0x274E, 0x274E }, { 0x2753, 0x2755 },
++	{ 0x2757, 0x2757 }, { 0x2795, 0x2797 }, { 0x27B0, 0x27B0 }, { 0x27BF, 0x27BF },
++	{ 0x2B1B, 0x2B1C }, { 0x2B50, 0x2B50 }, { 0x2B55, 0x2B55 }, { 0x2E80, 0x303E },
++	{ 0x3041, 0x33FF }, { 0x3400, 0x4DBF }, { 0x4E00, 0x9FFF }, { 0xA000, 0xA4CF },
++	{ 0xA960, 0xA97F }, { 0xAC00, 0xD7A3 }, { 0xF900, 0xFAFF }, { 0xFE10, 0xFE19 },
++	{ 0xFE30, 0xFE6F }, { 0xFF00, 0xFF60 }, { 0xFFE0, 0xFFE6 }, { 0x1F004, 0x1F004 },
++	{ 0x1F0CF, 0x1F0CF }, { 0x1F18E, 0x1F18E }, { 0x1F191, 0x1F19A }, { 0x1F200, 0x1F251 },
++	{ 0x1F300, 0x1F64F }, { 0x1F680, 0x1F6FF }, { 0x1F7E0, 0x1F7EB }, { 0x1F90C, 0x1F9FF },
++	{ 0x1FA70, 0x1FAFF }, { 0x20000, 0x3FFFD },
++}
++
++--- Code points that take no column: combining marks, Hangul medial and final
++--- jamo (macOS keeps file names decomposed), zero-width spaces and joiners,
++--- variation selectors and emoji skin tones.
++local zero = {
++	{ 0x0300, 0x036F }, { 0x0483, 0x0489 }, { 0x0591, 0x05BD }, { 0x0610, 0x061A },
++	{ 0x064B, 0x065F }, { 0x1160, 0x11FF }, { 0x1AB0, 0x1AFF }, { 0x1DC0, 0x1DFF },
++	{ 0x200B, 0x200F }, { 0x2028, 0x202E }, { 0x2060, 0x2064 }, { 0x20D0, 0x20FF },
++	{ 0x302A, 0x302F }, { 0x3099, 0x309A }, { 0xD7B0, 0xD7FF }, { 0xFE00, 0xFE0F },
++	{ 0xFE20, 0xFE2F }, { 0xFEFF, 0xFEFF }, { 0x1F3FB, 0x1F3FF }, { 0xE0000, 0xE01EF },
++}
++
++local function in_ranges(cp, ranges)
++	local lo, hi = 1, #ranges
++	while lo <= hi do
++		local mid = math.floor((lo + hi) / 2)
++		local r = ranges[mid]
++		if cp < r[1] then
++			hi = mid - 1
++		elseif cp > r[2] then
++			lo = mid + 1
++		else
++			return true
++		end
++	end
++	return false
++end
++
++--- The code point of one UTF-8 character; a stray byte reads as U+FFFD.
++local function codepoint(c)
++	local b1, b2, b3, b4 = c:byte(1, 4)
++	b2, b3, b4 = (b2 or 128) % 64, (b3 or 128) % 64, (b4 or 128) % 64
++	if b1 < 0x80 then
++		return b1
++	elseif b1 >= 0xF0 then
++		return (b1 % 8) * 0x40000 + b2 * 0x1000 + b3 * 0x40 + b4
++	elseif b1 >= 0xE0 then
++		return (b1 % 16) * 0x1000 + b2 * 0x40 + b3
++	elseif b1 >= 0xC0 then
++		return (b1 % 32) * 0x40 + b2
++	end
++	return 0xFFFD
++end
++
++--- The columns one UTF-8 character takes on screen: 2, 1 or 0.
++function M.char_width(c)
++	local cp = codepoint(c)
++	if cp < 0x0300 then
++		return 1
++	elseif in_ranges(cp, zero) then
++		return 0
++	elseif in_ranges(cp, wide) then
++		return 2
++	end
++	return 1
++end
++
++--- Display width of text without colour codes.
++function M.width(s)
++	-- Below U+0300 (lead byte \204) every character takes one column.
++	if not s:find("[\204-\255]") then
++		local _, n = s:gsub("[^\128-\191]", "")
++		return n
++	end
++	local n = 0
++	for c in s:gmatch("[%z\1-\127\192-\255][\128-\191]*") do
++		n = n + M.char_width(c)
++	end
++	return n
++end
++
++return M
+diff --git a/rex-crab-pond/pond.lua b/rex-crab-pond/pond.lua
+index c491ded..445211b 100644
+--- a/rex-crab-pond/pond.lua
++++ b/rex-crab-pond/pond.lua
+@@ -10,6 +10,7 @@ local dir = debug.getinfo(1, "S").source:match("^@?(.*/)")
+ local sprites = dofile(dir .. "sprites.lua")
+ local glyphs = dofile(dir .. "glyphs.lua")
+ local agents = dofile(dir .. "../agents/init.lua")
++local textwidth = dofile(dir .. "../agents/textwidth.lua")
+ 
+ local M = {}
+ 
+@@ -109,12 +110,10 @@ local function basename(path)
+ 	return ((path or ""):match("([^/]*)/*$"):gsub("^%((.*)%)$", "%1"))
+ end
+ 
+---- The number of characters in a UTF-8 string.
+-function M.width(s)
+-	return select(2, s:gsub("[^\128-\191]", ""))
+-end
++--- The columns a UTF-8 string takes: Hangul, CJK and emoji take two.
++M.width = textwidth.width
+ 
+---- s cut to n characters, ending in … when cut.
++--- s cut to n columns, ending in … when cut.
+ function M.clip(s, n)
+ 	if n <= 0 then
+ 		return ""
+@@ -122,13 +121,14 @@ function M.clip(s, n)
+ 	if M.width(s) <= n then
+ 		return s
+ 	end
+-	local out, count = {}, 0
++	local out, used = {}, 0
+ 	for ch in s:gmatch("[%z\1-\127\194-\244][\128-\191]*") do
+-		if count == n - 1 then
++		local cw = textwidth.char_width(ch)
++		if used + cw > n - 1 then
+ 			break
+ 		end
+ 		out[#out + 1] = ch
+-		count = count + 1
++		used = used + cw
+ 	end
+ 	return table.concat(out) .. "…"
+ end
+@@ -605,18 +605,32 @@ function M.write(c, col, row, segments, width)
+ 		local grad = seg[4]
+ 		local span = grad and math.max(1, M.width(s) - 1) or 1
+ 		local solid = not grad and shade(seg[2] or M.colors.text, 1) or nil
+-		local idx = 0
++		local idx, last = 0, nil
+ 		for ch in s:gmatch("[%z\1-\127\194-\244][\128-\191]*") do
+-			local color = solid or gradient_shade(grad, idx / span, 1)
+-			c.text[row * c.cols + col + 1] = { ch, color, seg[3] }
+-			if rm then
+-				local prev = rm[row]
+-				if not prev or col > prev then
+-					rm[row] = col
++			local cw = textwidth.char_width(ch)
++			if cw == 0 then
++				-- A combining mark joins the character before it.
++				if last then
++					last[1] = last[1] .. ch
++				end
++			else
++				local color = solid or gradient_shade(grad, idx / span, 1)
++				last = { ch, color, seg[3] }
++				c.text[row * c.cols + col + 1] = last
++				-- A wide character's second column holds nothing, so the
++				-- crab's pixels don't show through it.
++				if cw == 2 then
++					c.text[row * c.cols + col + 2] = { "", color, seg[3] }
++				end
++				col = col + cw
++				idx = idx + cw
++				if rm then
++					local prev = rm[row]
++					if not prev or col - 1 > prev then
++						rm[row] = col - 1
++					end
+ 				end
+ 			end
+-			col = col + 1
+-			idx = idx + 1
+ 		end
+ 		if col >= limit then
+ 			return
+diff --git a/rex-crab-pond/test.lua b/rex-crab-pond/test.lua
+index e674da5..e025bf3 100644
+--- a/rex-crab-pond/test.lua
++++ b/rex-crab-pond/test.lua
+@@ -493,8 +493,26 @@ ok, err = pcall(function()
+ 	equal(P.iso_time("1970-01-01T00:01:00.000Z"), 60, "ISO time")
+ 
+ 	-- Text helpers.
+-	equal(P.width("crab🦀é"), 6, "width")
++	equal(P.width("crab🦀é"), 7, "width: the emoji takes two columns")
+ 	equal(P.clip("crab-pond", 5), "crab…", "clip")
++	equal(P.clip("한국어 제목", 6), "한국…", "clip counts Hangul as two columns")
++	equal(P.clip("가나다", 4), "가…", "clip leaves out a wide character that would run past n")
++
++	-- A long Hangul label stops short of the next crab.
++	local hangul = { crabs = {
++		{ outfit = "plain", state = "idle", name = "한국어로 된 아주 긴 작업 제목입니다", detail = "세부 설명도 꽤 깁니다" },
++		{ outfit = "plain", state = "idle", name = "second", detail = "next" },
++	} }
++	local next_x = (P.crab_cols + 1 + 16 + 2) + P.crab_cols + 1
++	for row in P.render(P.scene(80, 4, hangul, 0, 0)):gsub("\27%[[%d;]*[mHK]", ""):gmatch("[^\r\n]+") do
++		for _, word in ipairs({ "second", "next" }) do
++			local at = row:find(word, 1, true)
++			if at then
++				equal(P.width(row:sub(1, at - 1)), next_x, word .. " sits where its crab's label starts")
++			end
++		end
++		equal(P.width(row) <= 80, true, "the row fits the pane")
++	end
+ 	equal(P.duration(8040), "2h14m", "duration")
+ 
+ 	-- The scene: the big crab with its name, model and
+diff --git a/rex-sidecar/panel.lua b/rex-sidecar/panel.lua
+index 5f94f45..008f964 100644
+--- a/rex-sidecar/panel.lua
++++ b/rex-sidecar/panel.lua
+@@ -16,6 +16,7 @@ local agents = dofile(dir .. "../agents/init.lua")
+ local plans = dofile(dir .. "plan.lua")
+ local mentions = dofile(dir .. "mentions.lua")
+ local leaf = dofile(dir .. "leaf.lua")
++local textwidth = dofile(dir .. "../agents/textwidth.lua")
+ local hub_ok, hub_core = pcall(dofile, dir .. "../rex-hub/core.lua")
+ if not hub_ok then
+ 	hub_core = nil
+@@ -33,10 +34,12 @@ local red, green, yellow, cyan = "\27[31m", "\27[32m", "\27[33m", "\27[36m"
+ 
+ -- Text ----------------------------------------------------------------------
+ 
+---- Display width, counting each UTF-8 character as one column.
++M.char_width = textwidth.char_width
++
++--- Display width: Hangul, CJK and emoji take two columns, combining marks
++--- none, the rest one.
+ function M.width(s)
+-	local _, n = s:gsub("\27%[[%d;?]*%a", ""):gsub("[^\128-\191]", "")
+-	return n
++	return textwidth.width((s:gsub("\27%[[%d;?]*%a", "")))
+ end
+ 
+ --- Cuts a line, which may hold colour codes, to n columns. Lines can quote
+@@ -54,13 +57,15 @@ function M.clip(s, n)
+ 		elseif s:find("^[%z\1-\31\127]", i) then
+ 			i = i + 1
+ 		else
+-			if w >= n then
++			local c = s:match("^[\192-\255][\128-\191]*", i) or s:sub(i, i)
++			local cw = M.char_width(c)
++			-- A wide character that would straddle the edge is left out.
++			if w >= n or w + cw > n then
+ 				out[#out + 1] = reset
+ 				break
+ 			end
+-			local c = s:match("^[\192-\255][\128-\191]*", i) or s:sub(i, i)
+ 			out[#out + 1] = c
+-			w = w + 1
++			w = w + cw
+ 			i = i + #c
+ 		end
+ 	end
+@@ -81,12 +86,18 @@ local function each_line(text)
+ 	end
+ end
+ 
+---- Splits plain text after its first n characters.
++--- Splits plain text after its first n columns. The head always holds at
++--- least one character, so a wide one in a single column still moves on.
+ local function cut(s, n)
+-	local i, count = 1, 0
+-	while i <= #s and count < n do
+-		i = i + #(s:match("^[\192-\255][\128-\191]*", i) or "x")
+-		count = count + 1
++	local i, used = 1, 0
++	while i <= #s do
++		local c = s:match("^[\192-\255][\128-\191]*", i) or s:sub(i, i)
++		local cw = M.char_width(c)
++		if used + cw > n and i > 1 then
++			break
++		end
++		used = used + cw
++		i = i + #c
+ 	end
+ 	return s:sub(1, i - 1), s:sub(i)
+ end
+diff --git a/rex-sidecar/test.lua b/rex-sidecar/test.lua
+index bb5ae24..6201b99 100644
+--- a/rex-sidecar/test.lua
++++ b/rex-sidecar/test.lua
+@@ -443,6 +443,19 @@ local ok2, err2 = pcall(function()
+ 
+ 	-- Text helpers.
+ 	equal(P.width("\27[1mé ✓\27[0m"), 3, "width")
++	equal(P.width("한글 ok"), 7, "Hangul takes two columns")
++	equal(P.width("漢字かな🚀"), 10, "CJK, kana and emoji take two columns")
++	equal(P.width("\225\132\146\225\133\161"), 2, "decomposed Hangul (a macOS file name) takes two columns")
++	equal(P.width("e\204\129 ✔\239\184\143"), 3, "combining marks and variation selectors take none")
++	equal(P.width("│ ─ … ⟲ ⚙ ★"), 11, "box and status glyphs stay one column")
++	equal(P.clip("가나다", 5), "가나\27[0m", "clip leaves out a wide character that would straddle the edge")
++	equal(P.width(P.clip("a가나다", 4)), 3, "clip never runs past n")
++	for _, cols in ipairs({ 5, 6, 9 }) do
++		for _, l in ipairs(P.wrap("가나다라마바사아자차카타파하 한국어 문장", cols, "", "")) do
++			equal(P.width(l) <= cols, true, "wrapped Hangul fits " .. cols .. " columns: " .. l)
++		end
++	end
++	equal(#P.wrap("가나", 1, "", ""), 2, "a wide character in one column still wraps")
+ 	equal(P.clip("\27[31mabcdef", 3), "\27[31mabc\27[0m", "clip")
+ 	equal(P.clip("a\27[H\27[2Jb\27c\7d", 9), "abcd", "clip drops cursor moves and control characters")
+ 	local quoted = P.new_state()
